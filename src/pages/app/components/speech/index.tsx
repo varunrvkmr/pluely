@@ -121,17 +121,17 @@ export const SystemAudio = (props: useSystemAudioType) => {
 
     setIsCapturingScreenshot(true);
     try {
-      // Check screen recording permission on macOS
+      // Check screen recording permission on macOS (always check, no automatic request)
       const platform = navigator.platform.toLowerCase();
       if (platform.includes("mac")) {
         const {
           checkScreenRecordingPermission,
-          requestScreenRecordingPermission,
         } = await import("tauri-plugin-macos-permissions-api");
 
         const hasPermission = await checkScreenRecordingPermission();
         if (!hasPermission) {
-          await requestScreenRecordingPermission();
+          // Permission denied - user must enable manually
+          console.error("Screen recording permission denied. Please enable it in System Settings > Privacy & Security > Screen & System Audio Recording.");
           setIsCapturingScreenshot(false);
           return;
         }

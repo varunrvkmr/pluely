@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components";
 import {
   CheckCircle2Icon,
@@ -20,14 +20,13 @@ export const PermissionFlow = ({
   onPermissionGranted,
   onPermissionDenied,
 }: PermissionFlowProps) => {
+  // Start with "denied" state instead of "checking" to avoid auto-check on mount
   const [permissionState, setPermissionState] =
-    useState<PermissionState>("checking");
+    useState<PermissionState>("denied");
   const [checkAttempts, setCheckAttempts] = useState(0);
   const [showManual, setShowManual] = useState(false);
 
-  useEffect(() => {
-    checkPermission();
-  }, []);
+  // Removed automatic permission check on mount - only check when user clicks button
 
   const checkPermission = async () => {
     try {
@@ -46,6 +45,23 @@ export const PermissionFlow = ({
       setPermissionState("denied");
       onPermissionDenied();
     }
+  };
+
+  const handleGrantPermission = async () => {
+    // First check if permission already exists
+    try {
+      const hasAccess = await invoke<boolean>("check_system_audio_access");
+      if (hasAccess) {
+        setPermissionState("granted");
+        setTimeout(() => onPermissionGranted(), 500);
+        return;
+      }
+    } catch (error) {
+      console.error("Permission check failed:", error);
+    }
+
+    // If not granted, request permission
+    await requestPermission();
   };
 
   const requestPermission = async () => {
@@ -144,7 +160,7 @@ export const PermissionFlow = ({
 
           {permissionState === "denied" && (
             <div className="mt-3 space-y-2">
-              <Button onClick={requestPermission} size="sm" className="w-full">
+              <Button onClick={handleGrantPermission} size="sm" className="w-full">
                 Grant Permission
               </Button>
               <button

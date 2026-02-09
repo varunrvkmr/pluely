@@ -852,60 +852,112 @@ export const useCompletion = () => {
     screenshotInitiatedByThisContext.current = true;
     setIsScreenshotLoading(true);
 
+    // Build debug info as we go
+    const debugInfo: string[] = [];
+    debugInfo.push(`Platform: ${navigator.platform}`);
+    debugInfo.push(`Permission check cached: ${hasCheckedPermissionRef.current}`);
+    debugInfo.push(`Config enabled: ${config.enabled}`);
+
     try {
-      // Check screen recording permission on macOS
+      // Check screen recording permission on macOS (always check, no automatic request)
       const platform = navigator.platform.toLowerCase();
-      if (platform.includes("mac") && !hasCheckedPermissionRef.current) {
-        const {
-          checkScreenRecordingPermission,
-          requestScreenRecordingPermission,
-        } = await import("tauri-plugin-macos-permissions-api");
+      const isMac = platform.includes("mac");
+      
+      debugInfo.push(`Is macOS: ${isMac}`);
 
-        const hasPermission = await checkScreenRecordingPermission();
+      if (isMac) {
+        try {
+          const {
+            checkScreenRecordingPermission,
+          } = await import("tauri-plugin-macos-permissions-api");
 
-        if (!hasPermission) {
-          // Request permission
-          await requestScreenRecordingPermission();
-
-          // Wait a moment and check again
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-
-          const hasPermissionNow = await checkScreenRecordingPermission();
-
-          if (!hasPermissionNow) {
+          debugInfo.push("Loading permission plugin: OK");
+          
+          let hasPermission: boolean;
+          try {
+            hasPermission = await checkScreenRecordingPermission();
+            debugInfo.push(`Permission check: ${hasPermission ? "GRANTED" : "DENIED"}`);
+          } catch (permError) {
+            // Permission check failed - show simple error
             setState((prev) => ({
               ...prev,
-              error:
-                "Screen Recording permission required. Please enable it by going to System Settings > Privacy & Security > Screen & System Audio Recording. If you don't see Pluely in the list, click the '+' button to add it. If it's already listed, make sure it's enabled. Then restart the app.",
+              error: `Permission Check Failed\n\nPlease enable Screen Recording in System Settings > Privacy & Security > Screen & System Audio Recording.`,
             }));
             setIsScreenshotLoading(false);
             screenshotInitiatedByThisContext.current = false;
             return;
           }
+
+          if (!hasPermission) {
+            // Permission denied - show simple error message without debug info
+            setState((prev) => ({
+              ...prev,
+              error: `Screen Recording Permission Required\n\nPlease enable it in System Settings > Privacy & Security > Screen & System Audio Recording.`,
+            }));
+            setIsScreenshotLoading(false);
+            screenshotInitiatedByThisContext.current = false;
+            return;
+          }
+        } catch (pluginError) {
+          // Plugin import failed - show simple error
+          setState((prev) => ({
+            ...prev,
+            error: `Failed to check permissions. Please ensure Screen Recording is enabled in System Settings.`,
+          }));
+          setIsScreenshotLoading(false);
+          screenshotInitiatedByThisContext.current = false;
+          return;
         }
-        hasCheckedPermissionRef.current = true;
       }
 
       if (config.enabled) {
-        const base64 = await invoke("capture_to_base64");
+        debugInfo.push("Attempting capture_to_base64...");
+        let base64: string;
+        try {
+          base64 = await invoke("capture_to_base64");
+          debugInfo.push(`Capture successful! Base64 length: ${base64?.length || 0}`);
+        } catch (captureError) {
+          const errorMsg = captureError instanceof Error ? captureError.message : String(captureError);
+          debugInfo.push(`Capture ERROR: ${errorMsg}`);
+          setState((prev) => ({
+            ...prev,
+            error: `Screenshot Capture Failed\n\nError: ${errorMsg}\n\nDebug Info:\n${debugInfo.join("\n")}`,
+          }));
+          setIsScreenshotLoading(false);
+          screenshotInitiatedByThisContext.current = false;
+          return;
+        }
 
         if (config.mode === "auto") {
-          // Auto mode: Submit directly to AI with the configured prompt
           await handleScreenshotSubmit(base64 as string, config.autoPrompt);
         } else if (config.mode === "manual") {
-          // Manual mode: Add to attached files without prompt
           await handleScreenshotSubmit(base64 as string);
         }
         screenshotInitiatedByThisContext.current = false;
       } else {
-        // Selection Mode: Open overlay to select an area
+        debugInfo.push("Starting screen capture overlay...");
         isProcessingScreenshotRef.current = false;
-        await invoke("start_screen_capture");
+        try {
+          await invoke("start_screen_capture");
+          debugInfo.push("Overlay started successfully");
+        } catch (overlayError) {
+          const errorMsg = overlayError instanceof Error ? overlayError.message : String(overlayError);
+          debugInfo.push(`Overlay ERROR: ${errorMsg}`);
+          setState((prev) => ({
+            ...prev,
+            error: `Failed to Start Capture Overlay\n\nError: ${errorMsg}\n\nDebug Info:\n${debugInfo.join("\n")}`,
+          }));
+          setIsScreenshotLoading(false);
+          screenshotInitiatedByThisContext.current = false;
+          return;
+        }
       }
     } catch (error) {
+      const errorMsg = error instanceof Error ? error.message : String(error);
+      debugInfo.push(`Unexpected ERROR: ${errorMsg}`);
       setState((prev) => ({
         ...prev,
-        error: "Failed to capture screenshot. Please try again.",
+        error: `Unexpected Error\n\nError: ${errorMsg}\n\nDebug Info:\n${debugInfo.join("\n")}`,
       }));
       isProcessingScreenshotRef.current = false;
       screenshotInitiatedByThisContext.current = false;
